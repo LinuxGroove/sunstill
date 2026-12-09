@@ -1,0 +1,9 @@
+[package]
+name = "sunstill-link"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Sunstill's transport seam: a Link carries the sim's packets. A UDP link for tests; the iroh link lives with the game in Potluck."
+
+[dependencies]
+sunstill-sim = { path = "../sim" }
