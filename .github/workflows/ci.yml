@@ -12,5 +12,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --release
-      - run: cargo test --workspace
+      - run: cargo test --workspace --exclude sunstill --release
+      - run: cargo test --workspace --exclude sunstill

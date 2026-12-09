@@ -15,4 +15,4 @@ Status: idea. Working title chosen 2026-12-09 (earlier: Hop Along).
 
 ## Playing it (first window)
 
-`cd game && cargo run` (a Vulkan card; its own workspace so the sim's CI skips Bevy). P1: A/D, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab. Boxes for now; Potluck's rig and animations come next.
+`cargo run` from the repo root (a Vulkan card; CI skips the game). P1: A/D, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab. Boxes for now; Potluck's rig and animations come next.
