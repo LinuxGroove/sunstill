@@ -7,3 +7,9 @@ description = "Sunstill's transport seam: a Link carries the sim's packets. A UD
 
 [dependencies]
 sunstill-sim = { path = "../sim" }
+iroh = { version = "1.5", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"], optional = true }
+bytes = { version = "1", optional = true }
+
+[features]
+iroh = ["dep:iroh", "dep:tokio", "dep:bytes"]

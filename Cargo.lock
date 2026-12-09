@@ -7125,6 +7125,7 @@ version = "0.0.1"
 dependencies = [
  "bevy",
  "potluck",
+ "sunstill-link",
  "sunstill-sim",
 ]
 
@@ -7132,7 +7133,10 @@ dependencies = [
 name = "sunstill-link"
 version = "0.0.1"
 dependencies = [
+ "bytes",
+ "iroh",
  "sunstill-sim",
+ "tokio",
 ]
 
 [[package]]

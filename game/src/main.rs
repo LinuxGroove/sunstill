@@ -1,26 +1,49 @@
 //! Sunstill, first window: the sim drawn side on, two players on one keyboard.
 //! P1: A/D move, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab.
+//! Online: `cargo run -- host` prints a key and address; the friend runs
+//! `cargo run -- join KEY ADDR`. Each plays with the P1 keys.
 use bevy::prelude::*;
 use potluck::creatures::{people, PartMaterials, Person};
 use potluck::skins::LOOKS;
+use std::sync::Mutex;
+use sunstill_link::{iroh_link::IrohLink, Session};
+use sunstill_sim::net::Peer;
 use sunstill_sim::world::*;
 
 const COURSE: &str = include_str!("../courses/green1.txt");
 
 #[derive(Resource)]
-struct Game(Sim);
+struct Game {
+    /// What is drawn: the local sim, or a copy of the online one.
+    view: Sim,
+    local: bool,
+    online: Option<Mutex<Session<IrohLink>>>,
+}
 
 #[derive(Component)]
 struct Avatar(usize);
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let mut sim = Sim::from_course(COURSE, 1);
     sim.join(0);
     sim.join(1);
+    let online = match args.first().map(|s| s.as_str()) {
+        Some("host") => {
+            let link = IrohLink::host().expect("couldn't start hosting");
+            println!("Tell your friend to run:\n  cargo run -- join {} {}\n(other addresses to try: {})", link.key, link.addrs.first().cloned().unwrap_or_default(), link.addrs.join(" "));
+            Some(Session::new(Peer::new(sim.clone(), true, vec![0]), link))
+        }
+        Some("join") if args.len() >= 3 => {
+            let link = IrohLink::join(&args[1], &args[2]).expect("couldn't join");
+            Some(Session::new(Peer::new(sim.clone(), false, vec![1]), link))
+        }
+        _ => None,
+    };
     App::new()
         .add_plugins(DefaultPlugins)
         .insert_resource(Time::<Fixed>::from_hz(60.0))
-        .insert_resource(Game(sim))
+        .insert_resource(Game { view: sim, local: online.is_none(), online: online.map(Mutex::new) })
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, step)
         .init_resource::<PartMaterials>()
@@ -37,9 +60,9 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let gift = mats.add(Color::srgb(0.9, 0.75, 0.2));
     let thorn = mats.add(Color::srgb(0.6, 0.1, 0.3));
     let lamp = mats.add(Color::srgb(1.0, 0.8, 0.4));
-    for r in 0..game.0.rows {
-        for c in 0..game.0.cols {
-            let m = match game.0.tiles[(r * game.0.cols + c) as usize] {
+    for r in 0..game.view.rows {
+        for c in 0..game.view.cols {
+            let m = match game.view.tiles[(r * game.view.cols + c) as usize] {
                 b'#' => &ground, b'B' => &brick, b'?' => &gift, b'T' => &thorn, b'L' | b'G' => &lamp,
                 _ => continue,
             };
@@ -52,16 +75,25 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
 }
 
 fn step(keys: Res<ButtonInput<KeyCode>>, mut game: ResMut<Game>) {
+    let p1 = Input { left: keys.pressed(KeyCode::KeyA), right: keys.pressed(KeyCode::KeyD), jump: keys.pressed(KeyCode::KeyW), grab: keys.pressed(KeyCode::KeyS) };
+    if let Some(net) = &game.online {
+        let mut s = net.lock().unwrap();
+        s.frame(&[p1]);
+        let sim = s.peer.rb.sim.clone();
+        drop(s);
+        game.view = sim;
+        return;
+    }
     let mut inputs = [Input::default(); MAX_PLAYERS];
-    inputs[0] = Input { left: keys.pressed(KeyCode::KeyA), right: keys.pressed(KeyCode::KeyD), jump: keys.pressed(KeyCode::KeyW), grab: keys.pressed(KeyCode::KeyS) };
+    inputs[0] = p1;
     inputs[1] = Input { left: keys.pressed(KeyCode::ArrowLeft), right: keys.pressed(KeyCode::ArrowRight), jump: keys.pressed(KeyCode::ShiftRight), grab: keys.pressed(KeyCode::ControlRight) };
-    game.0.step(&inputs);
+    game.view.step(&inputs);
 }
 
 fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)>, mut cam: Query<&mut Transform, (With<Camera3d>, Without<Avatar>)>) {
     let mut mid = 0.0;
     for (a, mut t, mut v) in &mut q {
-        let p = &game.0.players[a.0];
+        let p = &game.view.players[a.0];
         let (x, y) = (p.x.floor() as f32 / TILE as f32 + 0.375, -((p.y.floor() + 28) as f32) / TILE as f32);
         t.translation = Vec3::new(x, y, 0.0);
         t.rotation = Quat::from_rotation_y(-(p.face as f32) * std::f32::consts::FRAC_PI_2);
@@ -71,6 +103,6 @@ fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)
     }
     if let Ok(mut c) = cam.single_mut() {
         c.translation.x += (mid - c.translation.x) * 0.1;
-        c.translation.y = -game.0.rows as f32 + 6.0;
+        c.translation.y = -game.view.rows as f32 + 6.0;
     }
 }

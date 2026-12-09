@@ -14,3 +14,4 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace --exclude sunstill --release
       - run: cargo test --workspace --exclude sunstill
+      - run: cargo test -p sunstill-link --features iroh --release

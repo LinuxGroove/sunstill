@@ -4,6 +4,9 @@
 //! sends them on a stream (`Link::send_reliable`). The iroh link (QUIC datagrams plus
 //! one stream) implements this trait in the game; `UdpLink` here is for tests and LAN.
 
+#[cfg(feature = "iroh")]
+pub mod iroh_link;
+
 use std::net::{SocketAddr, UdpSocket};
 use sunstill_sim::net::Peer;
 use sunstill_sim::world::Input;

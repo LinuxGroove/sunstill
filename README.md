@@ -18,3 +18,7 @@ Status: idea. Working title chosen 2026-12-09 (earlier: Hop Along).
 `cargo run` from the repo root (a Vulkan card; CI skips the game). P1: A/D, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab. Boxes for now; Potluck's rig and animations come next.
 
 The game borrows Potluck's player looks and animation through a path dependency, so keep a Potluck checkout next to this one (`../potluck`). Nothing is changed or pushed there.
+
+## Online (direct connection for now)
+
+`cargo run -- host` prints a line for your friend: `cargo run -- join KEY ADDR`. It goes over iroh QUIC (datagrams for inputs, a stream for resync snapshots), directly on the same network. Each player uses the P1 keys. Relay and introductions through the Potluck market come later.
