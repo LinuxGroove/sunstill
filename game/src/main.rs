@@ -1,6 +1,8 @@
 //! Sunstill, first window: the sim drawn side on, two players on one keyboard.
 //! P1: A/D move, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab.
 use bevy::prelude::*;
+use potluck::creatures::{people, PartMaterials, Person};
+use potluck::skins::LOOKS;
 use sunstill_sim::world::*;
 
 const COURSE: &str = include_str!("../courses/green1.txt");
@@ -21,7 +23,8 @@ fn main() {
         .insert_resource(Game(sim))
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, step)
-        .add_systems(Update, draw)
+        .init_resource::<PartMaterials>()
+        .add_systems(Update, (draw, people.after(draw)))
         .run();
 }
 
@@ -43,9 +46,8 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
         }
     }
-    let body = meshes.add(Cuboid::new(0.75, 1.75, 0.75));
-    for (i, col) in [Color::srgb(0.9, 0.3, 0.3), Color::srgb(0.3, 0.5, 0.95)].into_iter().enumerate() {
-        commands.spawn((Mesh3d(body.clone()), MeshMaterial3d(mats.add(col)), Transform::default(), Avatar(i)));
+    for (i, look) in [&LOOKS[0], &LOOKS[3]].into_iter().enumerate() {
+        commands.spawn((Person::new(look), Transform::default(), Visibility::default(), Avatar(i)));
     }
 }
 
@@ -60,8 +62,9 @@ fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)
     let mut mid = 0.0;
     for (a, mut t, mut v) in &mut q {
         let p = &game.0.players[a.0];
-        let (x, y) = (p.x.floor() as f32 / TILE as f32 + 0.375, -(p.y.floor() as f32) / TILE as f32 - 0.875);
+        let (x, y) = (p.x.floor() as f32 / TILE as f32 + 0.375, -((p.y.floor() + 28) as f32) / TILE as f32);
         t.translation = Vec3::new(x, y, 0.0);
+        t.rotation = Quat::from_rotation_y(-(p.face as f32) * std::f32::consts::FRAC_PI_2);
         t.scale = if p.state == BUBBLE { Vec3::splat(1.5) } else { Vec3::ONE };
         *v = if p.joined { Visibility::Visible } else { Visibility::Hidden };
         mid += x / 2.0;

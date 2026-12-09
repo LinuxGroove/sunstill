@@ -8,3 +8,4 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 bevy = "0.20.1"
 sunstill-sim = { path = "../crates/sim" }
+potluck = { path = "../../potluck/crates/potluck" }
