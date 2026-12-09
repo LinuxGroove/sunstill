@@ -4,6 +4,7 @@
 //! checksum of the state can be compared between peers.
 
 pub mod fx;
+pub mod net;
 pub mod rollback;
 pub mod world;
 

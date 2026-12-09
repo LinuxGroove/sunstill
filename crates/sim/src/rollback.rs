@@ -105,14 +105,7 @@ impl Rollback {
         self.rollbacks += 1;
         self.used.truncate(i);
         self.saved.truncate(i + 1);
-        while self.sim.frame < target {
-            let f = self.sim.frame;
-            let inp = self.inputs_for(f);
-            self.used.push_back(inp);
-            self.sim.step(&inp);
-            self.saved.push_back(self.sim.clone());
-            self.resimulated += 1;
-        }
+        self.replay_to(target);
     }
 
     /// Play one frame (after fixing any wrong past), then trim old history.
@@ -128,6 +121,70 @@ impl Rollback {
             self.used.pop_front();
             self.confirmed.pop_front();
             self.base += 1;
+        }
+    }
+
+    /// How many frames, counted from 0, have every joined player's input confirmed. The
+    /// state at the start of any frame up to this one is final (never again rolled back).
+    pub fn frontier(&self) -> u32 {
+        let mut f = self.base;
+        loop {
+            let i = (f - self.base) as usize;
+            let Some(slot) = self.confirmed.get(i) else { return f };
+            if (0..MAX_PLAYERS).any(|p| self.sim.players[p].joined && slot[p].is_none()) {
+                return f;
+            }
+            f += 1;
+        }
+    }
+
+    /// The state at the start of `frame`, if it is still in the window.
+    pub fn state_at(&self, frame: u32) -> Option<&Sim> {
+        if frame < self.base {
+            return None;
+        }
+        self.saved.get((frame - self.base) as usize)
+    }
+
+    pub fn checksum_at(&self, frame: u32) -> Option<u64> {
+        self.state_at(frame).map(|s| s.checksum())
+    }
+
+    fn replay_to(&mut self, target: u32) {
+        while self.sim.frame < target {
+            let f = self.sim.frame;
+            let inp = self.inputs_for(f);
+            self.used.push_back(inp);
+            self.sim.step(&inp);
+            self.saved.push_back(self.sim.clone());
+            self.resimulated += 1;
+        }
+    }
+
+    /// Replaces the state at `sim.frame` (a final state from the host) and plays forward
+    /// again to where this peer was, with the inputs it has. False if that frame is out of the window.
+    pub fn resync(&mut self, sim: Sim) -> bool {
+        let f = sim.frame;
+        let target = self.sim.frame;
+        if f < self.base || f > target {
+            return false;
+        }
+        let drop = ((f - self.base) as usize).min(self.confirmed.len());
+        self.confirmed.drain(..drop);
+        self.base = f;
+        self.saved = VecDeque::from([sim.clone()]);
+        self.used.clear();
+        self.sim = sim;
+        self.dirty = None;
+        self.replay_to(target);
+        true
+    }
+
+    /// For tests: change the current state and every saved one, as a bug or a cheat would.
+    pub fn tamper(&mut self, f: impl Fn(&mut Sim)) {
+        f(&mut self.sim);
+        for s in self.saved.iter_mut() {
+            f(s);
         }
     }
 

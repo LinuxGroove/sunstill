@@ -375,6 +375,90 @@ impl Sim {
         }
     }
 
+    /// The changing part of the state as bytes, for a resync. The course and the behavior
+    /// are not included: every peer already has them.
+    pub fn save(&self) -> Vec<u8> {
+        let mut o = Vec::new();
+        let mut w = |v: i32| o.extend_from_slice(&v.to_le_bytes());
+        w(self.frame as i32);
+        w(self.rng as i32);
+        for p in &self.players {
+            for v in [p.joined as i32, p.x.0, p.y.0, p.vx.0, p.vy.0, p.ground as i32, p.coyote as i32, p.buffer as i32, p.held_jump as i32, p.face as i32, p.coins as i32] {
+                w(v);
+            }
+        }
+        w(self.walkers.len() as i32);
+        for k in &self.walkers {
+            for v in [k.x.0, k.y.0, k.vx.0, k.vy.0, k.pause as i32] {
+                w(v);
+            }
+        }
+        w(self.coins.len() as i32);
+        for &(c, r) in &self.coins {
+            w(c);
+            w(r);
+        }
+        o
+    }
+
+    /// Replaces the changing part of this sim with saved bytes. Returns false (and
+    /// leaves the sim as it was) if the bytes do not fit this course.
+    pub fn load(&mut self, bytes: &[u8]) -> bool {
+        let mut at = 0usize;
+        let mut r = || -> Option<i32> {
+            let b = bytes.get(at..at + 4)?;
+            at += 4;
+            Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let mut next = self.clone();
+        let ok = (|| -> Option<()> {
+            next.frame = r()? as u32;
+            next.rng = r()? as u32;
+            for p in next.players.iter_mut() {
+                p.joined = r()? != 0;
+                p.x = Fx(r()?);
+                p.y = Fx(r()?);
+                p.vx = Fx(r()?);
+                p.vy = Fx(r()?);
+                p.ground = r()? != 0;
+                p.coyote = r()? as u8;
+                p.buffer = r()? as u8;
+                p.held_jump = r()? != 0;
+                p.face = r()? as i8;
+                p.coins = r()? as u16;
+            }
+            let n = r()?;
+            if n < 0 || n as usize != next.walkers.len() {
+                return None;
+            }
+            for k in next.walkers.iter_mut() {
+                k.x = Fx(r()?);
+                k.y = Fx(r()?);
+                k.vx = Fx(r()?);
+                k.vy = Fx(r()?);
+                k.pause = r()? as u8;
+            }
+            let n = r()?;
+            if n < 0 || n > 65_536 {
+                return None;
+            }
+            next.coins.clear();
+            for _ in 0..n {
+                let c = r()?;
+                let rr = r()?;
+                next.coins.push((c, rr));
+            }
+            Some(())
+        })()
+        .is_some();
+        if ok && at == bytes.len() {
+            *self = next;
+            true
+        } else {
+            false
+        }
+    }
+
     /// A 64-bit FNV-1a hash of everything that matters, in a fixed order.
     pub fn checksum(&self) -> u64 {
         let mut h: u64 = 0xcbf29ce484222325;
