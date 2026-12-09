@@ -26,6 +26,9 @@ struct Avatar(usize);
 #[derive(Component)]
 struct Hud;
 
+#[derive(Component)]
+struct Critter(usize);
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut sim = Sim::from_course(COURSE, 1);
@@ -50,7 +53,7 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, step)
         .init_resource::<PartMaterials>()
-        .add_systems(Update, (draw, hud, people.after(draw)))
+        .add_systems(Update, (draw, hud, critters, people.after(draw)))
         .run();
 }
 
@@ -72,6 +75,13 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
             };
             commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
         }
+    }
+    let blob = meshes.add(Cuboid::new(14.0 / 16.0, 12.0 / 16.0, 0.8));
+    let friend = mats.add(Color::srgb(0.3, 0.55, 0.3));
+    let gloom = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.05, 0.12), emissive: Color::srgb(0.25, 0.2, 0.05).into(), ..default() });
+    for (k, w) in game.view.walkers.iter().enumerate() {
+        let m = if w.kind == 1 { gloom.clone() } else { friend.clone() };
+        commands.spawn((Mesh3d(blob.clone()), MeshMaterial3d(m), Transform::default(), Visibility::default(), Critter(k)));
     }
     commands.spawn((Text::new(""), Node { position_type: PositionType::Absolute, left: Val::Px(16.0), top: Val::Px(12.0), ..default() }, Hud));
     for (i, look) in [&LOOKS[0], &LOOKS[3]].into_iter().enumerate() {
@@ -125,4 +135,12 @@ fn hud(game: Res<Game>, mut q: Query<&mut Text, With<Hud>>) {
         line += "Out of lives";
     }
     **t = line;
+}
+
+fn critters(game: Res<Game>, mut q: Query<(&Critter, &mut Transform, &mut Visibility)>) {
+    for (c, mut t, mut v) in &mut q {
+        let Some(w) = game.view.walkers.get(c.0) else { continue };
+        *v = if w.alive { Visibility::Visible } else { Visibility::Hidden };
+        t.translation = Vec3::new(w.x.floor() as f32 / TILE as f32 + 0.44, -(w.y.floor() as f32 + 6.0) / TILE as f32, 0.0);
+    }
 }

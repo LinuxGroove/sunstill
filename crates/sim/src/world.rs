@@ -30,6 +30,8 @@ const THROW_X: Fx = Fx::ratio(24, 10);
 const THROW_Y: Fx = Fx::ratio(30, 10);
 const REGRAB: u8 = 20;
 pub const START_LIVES: i32 = 5;
+/// How many tiles a lantern's light reaches.
+const LIGHT: i32 = 4;
 
 pub const ALIVE: u8 = 0;
 pub const BUBBLE: u8 = 1;
@@ -84,6 +86,9 @@ pub struct Walker {
     pub vx: Fx,
     pub vy: Fx,
     pub pause: u8,
+    /// 0 a Mossback (a friend), 1 a Gloomling (bites; light and a stomp both end it).
+    pub kind: u8,
+    pub alive: bool,
 }
 
 /// What a walker's behavior is told after the world has moved it this frame.
@@ -159,12 +164,14 @@ impl Sim {
                 match ch {
                     b'#' | b'B' | b'?' | b'T' | b'L' | b'G' => tiles[r * cols as usize + c] = ch,
                     b'o' => coins.push((c as i32, r as i32)),
-                    b'm' => walkers.push(Walker {
+                    b'm' | b'g' => walkers.push(Walker {
                         x: Fx::px(c as i32 * TILE),
                         y: Fx::px((r as i32 + 1) * TILE - WALKER_H),
                         vx: -Fx::ratio(2, 5),
                         vy: Fx::ZERO,
                         pause: 0,
+                        kind: (ch == b'g') as u8,
+                        alive: true,
                     }),
                     _ => {}
                 }
@@ -576,6 +583,12 @@ impl Sim {
         }
     }
 
+    /// Whether a lit lantern is near enough to a walker to fade it.
+    fn lit(&self, w: &Walker) -> bool {
+        let (wc, wr) = (w.x.floor().div_euclid(TILE), w.y.floor().div_euclid(TILE));
+        (-LIGHT..=LIGHT).any(|dr| (-LIGHT..=LIGHT).any(|dc| self.tile_at(wc + dc, wr + dr) == b'L'))
+    }
+
     /// A head against the tile above: a gift block gives a coin and goes quiet,
     /// a brick breaks.
     fn bump(&mut self, _i: usize, p: &mut Player) {
@@ -599,6 +612,14 @@ impl Sim {
     fn step_walkers(&mut self) {
         for k in 0..self.walkers.len() {
             let mut w = self.walkers[k].clone();
+            if !w.alive {
+                continue;
+            }
+            if w.kind == 1 && self.lit(&w) {
+                w.alive = false; // light fades a Gloomling
+                self.walkers[k] = w;
+                continue;
+            }
             if w.pause > 0 {
                 w.pause -= 1;
             } else {
@@ -619,16 +640,23 @@ impl Sim {
                 w.vx = Fx(vx);
                 w.pause = pause.min(255) as u8;
             }
-            // a Mossback is a friend: players bounce on it, nobody is hurt
+            // a Mossback is a friend: players bounce on it. A Gloomling bites from the
+            // side and gives way to a stomp.
             for i in 0..MAX_PLAYERS {
                 let p = &self.players[i];
-                if !p.joined || p.state != ALIVE || p.vy <= Fx::ZERO {
+                if !p.joined || p.state != ALIVE {
                     continue;
                 }
-                let feet = p.y.floor() + PLAYER_H;
                 let overlap_x = p.x.floor() < w.x.floor() + WALKER_W && p.x.floor() + PLAYER_W > w.x.floor();
-                if overlap_x && feet >= w.y.floor() && feet <= w.y.floor() + 8 {
+                let feet = p.y.floor() + PLAYER_H;
+                let stomp = p.vy > Fx::ZERO && feet >= w.y.floor() && feet <= w.y.floor() + 8;
+                if overlap_x && stomp {
                     self.players[i].vy = -BOUNCE;
+                    if w.kind == 1 {
+                        w.alive = false;
+                    }
+                } else if w.kind == 1 && overlap_x && p.y.floor() < w.y.floor() + WALKER_H && feet > w.y.floor() {
+                    self.to_bubble(i, false);
                 }
             }
             self.walkers[k] = w;
@@ -673,7 +701,7 @@ impl Sim {
         }
         w(self.walkers.len() as i32);
         for k in &self.walkers {
-            for v in [k.x.0, k.y.0, k.vx.0, k.vy.0, k.pause as i32] {
+            for v in [k.x.0, k.y.0, k.vx.0, k.vy.0, k.pause as i32, k.kind as i32, k.alive as i32] {
                 w(v);
             }
         }
@@ -733,6 +761,8 @@ impl Sim {
                 k.vx = Fx(r()?);
                 k.vy = Fx(r()?);
                 k.pause = r()? as u8;
+                k.kind = r()? as u8;
+                k.alive = r()? != 0;
             }
             let n = r()?;
             if n < 0 || n > 65_536 {
@@ -795,6 +825,8 @@ impl Sim {
             eat(w.vx.0 as i64);
             eat(w.vy.0 as i64);
             eat(w.pause as i64);
+            eat(w.kind as i64);
+            eat(w.alive as i64);
         }
         eat(self.coins.len() as i64);
         for &(c, r) in &self.coins {

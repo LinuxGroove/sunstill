@@ -177,3 +177,31 @@ fn a_head_hit_opens_a_gift_block_and_breaks_a_brick() {
     });
     assert_eq!(s.tiles[5 * 10 + 4], b'.');
 }
+
+#[test]
+fn a_gloomling_bites_a_stomp_ends_it_and_a_lantern_fades_it() {
+    // bites: stand in its way
+    let mut s = two("..........\n..........\n..........\n..........\n..........\n..........\n..........\n....g.....\n##########\n##########\n");
+    s.players[0].x = Fx::px(4 * TILE);
+    s.players[0].y = Fx::px(8 * TILE - 28);
+    s.players[1].x = Fx::px(9 * TILE);
+    run(&mut s, 5, |_| idle());
+    assert_eq!(s.players[0].state, BUBBLE);
+
+    // stomp: drop onto it
+    let mut s = two("..........\n..........\n..........\n..........\n..........\n..........\n..........\n....g.....\n##########\n##########\n");
+    s.walkers[0].vx = Fx::ZERO;
+    s.walkers[0].pause = 200;
+    s.players[0].x = Fx::px(4 * TILE + 1);
+    s.players[0].y = Fx::px(8 * TILE - 28 - 30);
+    s.players[1].x = Fx::px(9 * TILE);
+    run(&mut s, 40, |_| idle());
+    assert!(!s.walkers[0].alive);
+    assert_eq!(s.players[0].state, ALIVE);
+
+    // light: a lantern near by
+    let mut s = two("..........\n..........\n..........\n..........\n..........\n..........\n..........\n..L.g.....\n##########\n##########\n");
+    s.players[1].x = Fx::px(9 * TILE);
+    run(&mut s, 2, |_| idle());
+    assert!(!s.walkers[0].alive);
+}
