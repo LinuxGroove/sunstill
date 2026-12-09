@@ -11,3 +11,4 @@ Status: idea. Working title chosen 2026-12-09 (earlier: Hop Along).
 | Path | What |
 |---|---|
 | `crates/sim` | `sunstill-sim`: the deterministic fixed-point sim and input-only rollback (M0), see [docs/m0.md](docs/m0.md) |
+| `crates/script` | `sunstill-script`: Luau creations in a deterministic sandbox, with a step budget |

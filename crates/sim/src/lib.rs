@@ -9,4 +9,4 @@ pub mod world;
 
 pub use fx::Fx;
 pub use rollback::Rollback;
-pub use world::{Input, Sim, MAX_PLAYERS};
+pub use world::{Behavior, Decision, Input, Native, Sim, MAX_PLAYERS};

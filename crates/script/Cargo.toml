@@ -1,0 +1,10 @@
+[package]
+name = "sunstill-script"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Luau creations inside Sunstill's deterministic sim: a sandbox with only pure, integer-friendly functions and a budget counted in steps, never in time."
+
+[dependencies]
+sunstill-sim = { path = "../sim" }
+mlua = { version = "0.12.3", features = ["luau", "vendored"] }

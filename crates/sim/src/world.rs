@@ -2,6 +2,7 @@
 //! here is a pure function of the previous state and the frame's inputs.
 
 use crate::fx::Fx;
+use std::rc::Rc;
 
 pub const MAX_PLAYERS: usize = 4;
 pub const TILE: i32 = 16;
@@ -65,7 +66,43 @@ pub struct Walker {
     pub pause: u8,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// What a walker's behavior is told after the world has moved it this frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Decision {
+    /// Horizontal speed, raw fixed-point (see `Fx`).
+    pub vx: i32,
+    /// Frames left to stand still.
+    pub pause: u32,
+    pub hit_wall: bool,
+    pub at_edge: bool,
+    /// A fresh number from the sim's own generator.
+    pub roll: u32,
+}
+
+/// The decisions of a creature that walks: pure, with no state of its own, so the
+/// sim's saved state is all there is to roll back. Implemented natively and by Luau.
+pub trait Behavior {
+    /// Returns the new (vx, pause).
+    fn decide(&self, d: Decision) -> (i32, u32);
+}
+
+/// The built-in Mossback: turn at walls and edges, now and then stop for a moment.
+pub struct Native;
+impl Behavior for Native {
+    fn decide(&self, d: Decision) -> (i32, u32) {
+        let mut vx = d.vx;
+        let mut pause = d.pause;
+        if d.hit_wall || d.at_edge {
+            vx = -vx;
+        }
+        if d.roll % 240 == 0 {
+            pause = 30;
+        }
+        (vx, pause)
+    }
+}
+
+#[derive(Clone)]
 pub struct Sim {
     pub frame: u32,
     pub cols: i32,
@@ -77,6 +114,8 @@ pub struct Sim {
     /// Coins still to take, as (col, row) pairs in a fixed order.
     pub coins: Vec<(i32, i32)>,
     pub rng: u32,
+    /// Not part of the state: the code that decides what walkers do.
+    pub behavior: Rc<dyn Behavior>,
 }
 
 impl Sim {
@@ -126,7 +165,13 @@ impl Sim {
             walkers,
             coins,
             rng: seed | 1,
+            behavior: Rc::new(Native),
         }
+    }
+
+    pub fn with_behavior(mut self, b: Rc<dyn Behavior>) -> Sim {
+        self.behavior = b;
+        self
     }
 
     pub fn join(&mut self, i: usize) {
@@ -272,31 +317,26 @@ impl Sim {
 
     fn step_walkers(&mut self) {
         for k in 0..self.walkers.len() {
-            let roll = self.next_rng();
             let mut w = self.walkers[k].clone();
             if w.pause > 0 {
                 w.pause -= 1;
             } else {
-                if roll % 240 == 0 {
-                    w.pause = 30;
-                }
+                let roll = self.next_rng();
                 w.vy = (w.vy + GRAVITY).clamp(-MAX_FALL, MAX_FALL);
                 let (mut x, mut y) = (w.x, w.y);
-                let (hx, hd, _) = self.move_box(&mut x, &mut y, w.vx, w.vy, WALKER_W, WALKER_H);
+                let (hit_wall, hd, _) = self.move_box(&mut x, &mut y, w.vx, w.vy, WALKER_W, WALKER_H);
                 w.x = x;
                 w.y = y;
+                let mut at_edge = false;
                 if hd {
                     w.vy = Fx::ZERO;
-                    // turn at an edge
                     let ahead = w.x.floor() + if w.vx > Fx::ZERO { WALKER_W + 1 } else { -1 };
                     let below = (w.y.floor() + WALKER_H + 1).div_euclid(TILE);
-                    if !self.solid_at(ahead.div_euclid(TILE), below) {
-                        w.vx = -w.vx;
-                    }
+                    at_edge = !self.solid_at(ahead.div_euclid(TILE), below);
                 }
-                if hx {
-                    w.vx = -w.vx;
-                }
+                let (vx, pause) = self.behavior.decide(Decision { vx: w.vx.0, pause: w.pause as u32, hit_wall, at_edge, roll });
+                w.vx = Fx(vx);
+                w.pause = pause.min(255) as u8;
             }
             // a Mossback is a friend: players bounce on it, nobody is hurt
             for i in 0..MAX_PLAYERS {
