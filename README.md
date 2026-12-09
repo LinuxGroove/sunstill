@@ -1,0 +1,7 @@
+# Sunstill
+
+A co-op platformer on Potluck: 3D characters, 2D rules, a story about the day the sun stopped, and courses and worlds that players make and share on the Potluck market.
+
+The plan, story, mockups and demo live in [game-ideas, idea 30](https://github.com/LinuxGroove/game-ideas/blob/main/ideas/30-hop-along.md). The game will be built inside the Potluck repository as a sibling binary; this repository is for the game's own docs, content and releases.
+
+Status: idea. Working title chosen 2026-12-09 (earlier: Hop Along).
