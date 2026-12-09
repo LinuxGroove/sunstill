@@ -205,3 +205,48 @@ fn a_gloomling_bites_a_stomp_ends_it_and_a_lantern_fades_it() {
     run(&mut s, 2, |_| idle());
     assert!(!s.walkers[0].alive);
 }
+
+/// The shipped course loads, is wide enough and has everything it promises.
+#[test]
+fn green_one_is_a_real_course() {
+    let course = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../game/courses/green1.txt")).unwrap();
+    let s = Sim::from_course(&course, 1);
+    assert!(s.cols >= 160);
+    assert!(s.tiles.contains(&b'G') && s.tiles.contains(&b'L') && s.tiles.contains(&b'T'));
+    assert!(s.walkers.iter().any(|w| w.kind == 1) && s.walkers.iter().any(|w| w.kind == 0));
+    assert!(s.coins.len() >= 10);
+}
+
+/// A simple bot: run right, jump at gaps, walls and anything in the way.
+fn bot(s: &Sim, i: usize) -> Input {
+    let p = &s.players[i];
+    let (x, y) = (p.x.floor(), p.y.floor());
+    let ahead = (x + 12 + 10).div_euclid(TILE);
+    let feet = (y + 28).div_euclid(TILE);
+    let tile = |c: i32, r: i32| {
+        if c < 0 || c >= s.cols || r < 0 || r >= s.rows { b'.' } else { s.tiles[(r * s.cols + c) as usize] }
+    };
+    let solid = |c: i32, r: i32| matches!(tile(c, r), b'#' | b'B' | b'?' | b'X');
+    let gap = !solid(ahead, feet) && !solid(ahead + 1, feet);
+    let wall = solid(ahead, feet - 1);
+    let hazard = tile(ahead, feet - 1) == b'T' || tile(ahead + 1, feet - 1) == b'T';
+    let critter = s.walkers.iter().any(|w| w.alive && (w.x.floor() - x).abs() < 40 && (w.x.floor() - x) > 0);
+    Input { right: true, jump: (p.ground && (gap || wall || hazard || critter)) || (!p.ground && p.vy.0 < 0), ..Default::default() }
+}
+
+#[test]
+fn a_bot_can_finish_green_one() {
+    let course = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../game/courses/green1.txt")).unwrap();
+    let mut s = two(&course);
+    for _ in 0..6000 {
+        let mut i = idle();
+        i[0] = bot(&s, 0);
+        i[1] = bot(&s, 1);
+        s.step(&i);
+        if s.cleared || s.failed {
+            break;
+        }
+    }
+    println!("bot: cleared={} failed={} lives={} x0={} x1={}", s.cleared, s.failed, s.lives, s.players[0].x.floor(), s.players[1].x.floor());
+    assert!(s.cleared, "the bots got to x={} / {} with {} lives", s.players[0].x.floor() / 16, s.players[1].x.floor() / 16, s.lives);
+}
