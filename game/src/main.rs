@@ -23,6 +23,9 @@ struct Game {
 #[derive(Component)]
 struct Avatar(usize);
 
+#[derive(Component)]
+struct Hud;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut sim = Sim::from_course(COURSE, 1);
@@ -47,7 +50,7 @@ fn main() {
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, step)
         .init_resource::<PartMaterials>()
-        .add_systems(Update, (draw, people.after(draw)))
+        .add_systems(Update, (draw, hud, people.after(draw)))
         .run();
 }
 
@@ -58,17 +61,19 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
     let ground = mats.add(Color::srgb(0.35, 0.55, 0.3));
     let brick = mats.add(Color::srgb(0.7, 0.4, 0.25));
     let gift = mats.add(Color::srgb(0.9, 0.75, 0.2));
+    let used = mats.add(Color::srgb(0.45, 0.4, 0.35));
     let thorn = mats.add(Color::srgb(0.6, 0.1, 0.3));
     let lamp = mats.add(Color::srgb(1.0, 0.8, 0.4));
     for r in 0..game.view.rows {
         for c in 0..game.view.cols {
             let m = match game.view.tiles[(r * game.view.cols + c) as usize] {
-                b'#' => &ground, b'B' => &brick, b'?' => &gift, b'T' => &thorn, b'L' | b'G' => &lamp,
+                b'#' => &ground, b'B' => &brick, b'?' => &gift, b'X' => &used, b'T' => &thorn, b'L' | b'G' => &lamp,
                 _ => continue,
             };
             commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
         }
     }
+    commands.spawn((Text::new(""), Node { position_type: PositionType::Absolute, left: Val::Px(16.0), top: Val::Px(12.0), ..default() }, Hud));
     for (i, look) in [&LOOKS[0], &LOOKS[3]].into_iter().enumerate() {
         commands.spawn((Person::new(look), Transform::default(), Visibility::default(), Avatar(i)));
     }
@@ -105,4 +110,19 @@ fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)
         c.translation.x += (mid - c.translation.x) * 0.1;
         c.translation.y = -game.view.rows as f32 + 6.0;
     }
+}
+
+fn hud(game: Res<Game>, mut q: Query<&mut Text, With<Hud>>) {
+    let Ok(mut t) = q.single_mut() else { return };
+    let s = &game.view;
+    let mut line = format!("Lives {}   ", s.lives.max(0));
+    for (i, p) in s.players.iter().enumerate().filter(|(_, p)| p.joined) {
+        line += &format!("P{} coins {}{}   ", i + 1, p.coins, if p.state == BUBBLE { " (bubble!)" } else { "" });
+    }
+    if s.cleared {
+        line += "Course clear!";
+    } else if s.failed {
+        line += "Out of lives";
+    }
+    **t = line;
 }

@@ -225,7 +225,7 @@ impl Sim {
         if col >= self.cols || row < 0 || row >= self.rows {
             return false;
         }
-        matches!(self.tiles[(row * self.cols + col) as usize], b'#' | b'B' | b'?')
+        matches!(self.tiles[(row * self.cols + col) as usize], b'#' | b'B' | b'?' | b'X')
     }
 
     fn overlaps_solid(&self, x: Fx, y: Fx, w: i32, h: i32) -> bool {
@@ -541,6 +541,9 @@ impl Sim {
             p.vx = Fx::ZERO;
         }
         p.ground = hd;
+        if hu {
+            self.bump(i, &mut p);
+        }
         if hd || hu {
             p.vy = Fx::ZERO;
         }
@@ -570,6 +573,26 @@ impl Sim {
         self.players[i] = p;
         if pit {
             self.to_bubble(i, true);
+        }
+    }
+
+    /// A head against the tile above: a gift block gives a coin and goes quiet,
+    /// a brick breaks.
+    fn bump(&mut self, _i: usize, p: &mut Player) {
+        let row = (p.y.floor() - 1).div_euclid(TILE);
+        let mid = p.x.floor() + PLAYER_W / 2;
+        let col = mid.div_euclid(TILE);
+        if row < 0 || row >= self.rows || col < 0 || col >= self.cols {
+            return;
+        }
+        let at = (row * self.cols + col) as usize;
+        match self.tiles[at] {
+            b'?' => {
+                self.tiles[at] = b'X';
+                p.coins += 1;
+            }
+            b'B' => self.tiles[at] = b'.',
+            _ => {}
         }
     }
 
@@ -659,16 +682,17 @@ impl Sim {
             w(c);
             w(r);
         }
+        o.extend_from_slice(&self.tiles);
         o
     }
 
     /// Replaces the changing part of this sim with saved bytes. Returns false (and
     /// leaves the sim as it was) if the bytes do not fit this course.
     pub fn load(&mut self, bytes: &[u8]) -> bool {
-        let mut at = 0usize;
-        let mut r = || -> Option<i32> {
-            let b = bytes.get(at..at + 4)?;
-            at += 4;
+        let at = std::cell::Cell::new(0usize);
+        let r = || -> Option<i32> {
+            let b = bytes.get(at.get()..at.get() + 4)?;
+            at.set(at.get() + 4);
             Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
         let mut next = self.clone();
@@ -720,10 +744,14 @@ impl Sim {
                 let rr = r()?;
                 next.coins.push((c, rr));
             }
+            let n = next.tiles.len();
+            let t = bytes.get(at.get()..at.get() + n)?;
+            next.tiles.copy_from_slice(t);
+            at.set(at.get() + n);
             Some(())
         })()
         .is_some();
-        if ok && at == bytes.len() {
+        if ok && at.get() == bytes.len() {
             *self = next;
             true
         } else {
@@ -771,6 +799,9 @@ impl Sim {
         eat(self.coins.len() as i64);
         for &(c, r) in &self.coins {
             eat((c * 4096 + r) as i64);
+        }
+        for &t in &self.tiles {
+            eat(t as i64);
         }
         h
     }

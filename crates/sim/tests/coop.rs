@@ -140,3 +140,40 @@ fn save_and_load_keep_the_new_state() {
     assert_eq!(t.checksum(), sum);
     assert_eq!(t.lives, 3);
 }
+
+#[test]
+fn a_head_hit_opens_a_gift_block_and_breaks_a_brick() {
+    let course = "\
+..........
+..........
+..........
+..........
+..........
+..?.B.....
+..........
+..........
+##########
+##########
+";
+    let mut s = two(course);
+    // stand under the gift block (col 2) and jump
+    s.players[0].x = Fx::px(2 * TILE + 2);
+    s.players[0].y = Fx::px(8 * TILE - 28);
+    run(&mut s, 20, |_| idle());
+    run(&mut s, 30, |k| {
+        let mut i = idle();
+        i[0].jump = k < 20;
+        i
+    });
+    assert_eq!(s.tiles[5 * 10 + 2], b'X');
+    assert_eq!(s.players[0].coins, 1);
+    s.players[0].x = Fx::px(4 * TILE + 2);
+    s.players[0].y = Fx::px(8 * TILE - 28);
+    run(&mut s, 20, |_| idle());
+    run(&mut s, 30, |k| {
+        let mut i = idle();
+        i[0].jump = k < 20;
+        i
+    });
+    assert_eq!(s.tiles[5 * 10 + 4], b'.');
+}
