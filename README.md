@@ -12,3 +12,7 @@ Status: idea. Working title chosen 2026-12-09 (earlier: Hop Along).
 |---|---|
 | `crates/sim` | `sunstill-sim`: the deterministic fixed-point sim and input-only rollback (M0), see [docs/m0.md](docs/m0.md) |
 | `crates/script` | `sunstill-script`: Luau creations in a deterministic sandbox, with a step budget |
+
+## Playing it (first window)
+
+`cd game && cargo run` (a Vulkan card; its own workspace so the sim's CI skips Bevy). P1: A/D, W jump, S grab. P2: arrows, Right Shift jump, Right Ctrl grab. Boxes for now; Potluck's rig and animations come next.

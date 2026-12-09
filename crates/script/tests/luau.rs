@@ -1,7 +1,7 @@
 //! The Luau Mossback must play exactly like the native one, through the same
 //! two-peer rollback test, and the sandbox must keep nondeterminism out.
 
-use std::rc::Rc;
+use std::sync::Arc;
 use sunstill_script::Script;
 use sunstill_sim::world::{Input, MAX_PLAYERS};
 use sunstill_sim::{Decision, Rollback, Sim};
@@ -32,7 +32,7 @@ fn sim(luau: bool) -> Sim {
     s.join(0);
     s.join(1);
     if luau {
-        s = s.with_behavior(Rc::new(Script::load(MOSSBACK).expect("the Mossback loads")));
+        s = s.with_behavior(Arc::new(Script::load(MOSSBACK).expect("the Mossback loads")));
     }
     s
 }

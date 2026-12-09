@@ -7,4 +7,4 @@ description = "Luau creations inside Sunstill's deterministic sim: a sandbox wit
 
 [dependencies]
 sunstill-sim = { path = "../sim" }
-mlua = { version = "0.12.3", features = ["luau", "vendored"] }
+mlua = { version = "0.12.3", features = ["luau", "vendored", "send"] }

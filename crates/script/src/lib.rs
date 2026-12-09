@@ -11,8 +11,7 @@
 
 use mlua::prelude::LuaCompiler as Compiler;
 use mlua::{Function, Lua, Value, VmState};
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 use sunstill_sim::{Behavior, Decision};
 
 /// VM interrupts allowed for one call. Luau interrupts at function calls and loop
@@ -22,7 +21,7 @@ pub const BUDGET: u32 = 20_000;
 pub struct Script {
     lua: Lua,
     decide: Function,
-    used: Rc<Cell<u32>>,
+    used: Arc<std::sync::atomic::AtomicU32>,
 }
 
 #[derive(Debug)]
@@ -60,11 +59,10 @@ impl Script {
         // direct calls to the built-in functions, which would sidestep the sandboxed `math`.
         lua.set_compiler(Compiler::new().set_optimization_level(0));
         sandbox(&lua).map_err(|e| ScriptError::Load(e.to_string()))?;
-        let used = Rc::new(Cell::new(0u32));
+        let used = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let counter = used.clone();
         lua.set_interrupt(move |_| {
-            let n = counter.get() + 1;
-            counter.set(n);
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if n > BUDGET {
                 Err(mlua::Error::runtime("the script used up its steps"))
             } else {
@@ -81,7 +79,7 @@ impl Script {
     }
 
     pub fn try_decide(&self, d: Decision) -> Result<(i32, u32), ScriptError> {
-        self.used.set(0);
+        self.used.store(0, std::sync::atomic::Ordering::Relaxed);
         let (vx, pause): (f64, f64) = self
             .decide
             .call((d.vx as f64, d.pause as f64, d.hit_wall, d.at_edge, d.roll as f64))

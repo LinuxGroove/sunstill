@@ -2,7 +2,7 @@
 //! here is a pure function of the previous state and the frame's inputs.
 
 use crate::fx::Fx;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub const MAX_PLAYERS: usize = 4;
 pub const TILE: i32 = 16;
@@ -143,7 +143,7 @@ pub struct Sim {
     pub assist: bool,
     pub rng: u32,
     /// Not part of the state: the code that decides what walkers do.
-    pub behavior: Rc<dyn Behavior>,
+    pub behavior: Arc<dyn Behavior + Send + Sync>,
 }
 
 impl Sim {
@@ -205,11 +205,11 @@ impl Sim {
             failed: false,
             assist: false,
             rng: seed | 1,
-            behavior: Rc::new(Native),
+            behavior: Arc::new(Native),
         }
     }
 
-    pub fn with_behavior(mut self, b: Rc<dyn Behavior>) -> Sim {
+    pub fn with_behavior(mut self, b: Arc<dyn Behavior + Send + Sync>) -> Sim {
         self.behavior = b;
         self
     }

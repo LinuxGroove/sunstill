@@ -1,0 +1,12 @@
+[package]
+name = "sunstill"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+# Its own workspace: Bevy is heavy and the sim's CI shouldn't build it.
+[workspace]
+
+[dependencies]
+bevy = "0.20.1"
+sunstill-sim = { path = "../crates/sim" }
