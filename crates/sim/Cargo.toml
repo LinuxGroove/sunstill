@@ -1,0 +1,8 @@
+[package]
+name = "sunstill-sim"
+version = "0.0.1"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Sunstill's deterministic 60 Hz fixed-point simulation and input-only rollback. No floats, no clocks, no threads."
+
+[dependencies]

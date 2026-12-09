@@ -1,0 +1,375 @@
+//! The world: a course of tiles, up to four players, walkers, coins. Everything
+//! here is a pure function of the previous state and the frame's inputs.
+
+use crate::fx::Fx;
+
+pub const MAX_PLAYERS: usize = 4;
+pub const TILE: i32 = 16;
+
+const PLAYER_W: i32 = 12;
+const PLAYER_H: i32 = 28;
+const WALKER_W: i32 = 14;
+const WALKER_H: i32 = 12;
+
+const RUN_SPEED: Fx = Fx::ratio(3, 2); // 1.5 px a frame, 90 px a second
+const ACCEL: Fx = Fx::ratio(1, 8);
+const FRICTION: Fx = Fx::ratio(1, 6);
+const GRAVITY: Fx = Fx::ratio(7, 20);
+const JUMP_SPEED: Fx = Fx::ratio(33, 10);
+const JUMP_CUT: Fx = Fx::ratio(1, 2);
+const MAX_FALL: Fx = Fx::ratio(45, 10);
+const COYOTE: u8 = 6;
+const BUFFER: u8 = 6;
+const BOUNCE: Fx = Fx::ratio(26, 10);
+
+/// One player's controls for one frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Input {
+    pub left: bool,
+    pub right: bool,
+    pub jump: bool,
+    pub grab: bool,
+}
+
+impl Input {
+    pub fn bits(self) -> u8 {
+        (self.left as u8) | (self.right as u8) << 1 | (self.jump as u8) << 2 | (self.grab as u8) << 3
+    }
+    pub fn from_bits(b: u8) -> Input {
+        Input { left: b & 1 != 0, right: b & 2 != 0, jump: b & 4 != 0, grab: b & 8 != 0 }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Player {
+    pub joined: bool,
+    pub x: Fx,
+    pub y: Fx,
+    pub vx: Fx,
+    pub vy: Fx,
+    pub ground: bool,
+    pub coyote: u8,
+    pub buffer: u8,
+    pub held_jump: bool,
+    pub face: i8,
+    pub coins: u16,
+    pub spawn: (i32, i32),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Walker {
+    pub x: Fx,
+    pub y: Fx,
+    pub vx: Fx,
+    pub vy: Fx,
+    pub pause: u8,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Sim {
+    pub frame: u32,
+    pub cols: i32,
+    pub rows: i32,
+    /// Row-major tiles: b'#' ground, b'B' brick, b'?' gift block, b'.' air.
+    pub tiles: Vec<u8>,
+    pub players: [Player; MAX_PLAYERS],
+    pub walkers: Vec<Walker>,
+    /// Coins still to take, as (col, row) pairs in a fixed order.
+    pub coins: Vec<(i32, i32)>,
+    pub rng: u32,
+}
+
+impl Sim {
+    /// Builds a course from rows of letters: `#` ground, `B` brick, `?` gift block,
+    /// `o` coin, `m` Mossback, `.` air. Players start at the left, joined by `join`.
+    pub fn from_course(course: &str, seed: u32) -> Sim {
+        let rows: Vec<&str> = course.lines().filter(|l| !l.is_empty()).collect();
+        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0) as i32;
+        let mut tiles = vec![b'.'; (cols as usize) * rows.len()];
+        let (mut walkers, mut coins) = (Vec::new(), Vec::new());
+        for (r, line) in rows.iter().enumerate() {
+            for (c, ch) in line.bytes().enumerate() {
+                match ch {
+                    b'#' | b'B' | b'?' => tiles[r * cols as usize + c] = ch,
+                    b'o' => coins.push((c as i32, r as i32)),
+                    b'm' => walkers.push(Walker {
+                        x: Fx::px(c as i32 * TILE),
+                        y: Fx::px((r as i32 + 1) * TILE - WALKER_H),
+                        vx: -Fx::ratio(2, 5),
+                        vy: Fx::ZERO,
+                        pause: 0,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+        let blank = |i: usize| Player {
+            joined: false,
+            x: Fx::px(2 * TILE + i as i32 * 14),
+            y: Fx::px(2 * TILE),
+            vx: Fx::ZERO,
+            vy: Fx::ZERO,
+            ground: false,
+            coyote: 0,
+            buffer: 0,
+            held_jump: false,
+            face: 1,
+            coins: 0,
+            spawn: (2 * TILE + i as i32 * 14, 2 * TILE),
+        };
+        Sim {
+            frame: 0,
+            cols,
+            rows: rows.len() as i32,
+            tiles,
+            players: [blank(0), blank(1), blank(2), blank(3)],
+            walkers,
+            coins,
+            rng: seed | 1,
+        }
+    }
+
+    pub fn join(&mut self, i: usize) {
+        self.players[i].joined = true;
+    }
+
+    fn solid_at(&self, col: i32, row: i32) -> bool {
+        if col < 0 {
+            return true;
+        }
+        if col >= self.cols || row < 0 || row >= self.rows {
+            return false;
+        }
+        matches!(self.tiles[(row * self.cols + col) as usize], b'#' | b'B' | b'?')
+    }
+
+    fn overlaps_solid(&self, x: Fx, y: Fx, w: i32, h: i32) -> bool {
+        let (x0, y0) = (x.floor(), y.floor());
+        let (c0, c1) = (x0.div_euclid(TILE), (x0 + w - 1).div_euclid(TILE));
+        let (r0, r1) = (y0.div_euclid(TILE), (y0 + h - 1).div_euclid(TILE));
+        (r0..=r1).any(|r| (c0..=c1).any(|c| self.solid_at(c, r)))
+    }
+
+    /// Moves a box by (dx, dy) one axis at a time, stopping at solids.
+    /// Returns (hit_x, hit_y_down, hit_y_up).
+    fn move_box(&self, x: &mut Fx, y: &mut Fx, dx: Fx, dy: Fx, w: i32, h: i32) -> (bool, bool, bool) {
+        let (mut hx, mut hd, mut hu) = (false, false, false);
+        // one pixel at a time keeps this exact and simple
+        let steps_x = dx.0.abs() >> crate::fx::SHIFT;
+        let sx = dx.signum();
+        let mut remain = dx.0.abs() & (crate::fx::ONE - 1);
+        let mut n = steps_x;
+        loop {
+            let step = if n > 0 { Fx::px(1) } else if remain > 0 { Fx(remain) } else { break };
+            let nx = *x + Fx(step.0 * sx);
+            if self.overlaps_solid(nx, *y, w, h) {
+                hx = true;
+                break;
+            }
+            *x = nx;
+            if n > 0 { n -= 1 } else { remain = 0 }
+        }
+        let steps_y = dy.0.abs() >> crate::fx::SHIFT;
+        let sy = dy.signum();
+        let mut remain = dy.0.abs() & (crate::fx::ONE - 1);
+        let mut n = steps_y;
+        loop {
+            let step = if n > 0 { Fx::px(1) } else if remain > 0 { Fx(remain) } else { break };
+            let ny = *y + Fx(step.0 * sy);
+            if self.overlaps_solid(*x, ny, w, h) {
+                if sy > 0 { hd = true } else { hu = true }
+                break;
+            }
+            *y = ny;
+            if n > 0 { n -= 1 } else { remain = 0 }
+        }
+        (hx, hd, hu)
+    }
+
+    fn next_rng(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.rng = x;
+        x
+    }
+
+    /// One 1/60 s step.
+    pub fn step(&mut self, inputs: &[Input; MAX_PLAYERS]) {
+        for i in 0..MAX_PLAYERS {
+            if self.players[i].joined {
+                self.step_player(i, inputs[i]);
+            }
+        }
+        self.step_walkers();
+        self.take_coins();
+        self.frame += 1;
+    }
+
+    fn step_player(&mut self, i: usize, inp: Input) {
+        let mut p = self.players[i].clone();
+        let dir = inp.right as i32 - inp.left as i32;
+        if dir != 0 {
+            p.face = dir as i8;
+            p.vx += Fx(ACCEL.0 * dir);
+            p.vx = p.vx.clamp(-RUN_SPEED, RUN_SPEED);
+        } else if p.vx.abs() <= FRICTION {
+            p.vx = Fx::ZERO;
+        } else {
+            p.vx -= Fx(FRICTION.0 * p.vx.signum());
+        }
+        // coyote time and jump buffer
+        p.coyote = if p.ground { COYOTE } else { p.coyote.saturating_sub(1) };
+        let pressed = inp.jump && !p.held_jump;
+        p.buffer = if pressed { BUFFER } else { p.buffer.saturating_sub(1) };
+        if p.buffer > 0 && p.coyote > 0 {
+            p.vy = -JUMP_SPEED;
+            p.buffer = 0;
+            p.coyote = 0;
+        }
+        if !inp.jump && p.vy < Fx::ZERO {
+            p.vy = Fx(p.vy.0 * JUMP_CUT.0 / crate::fx::ONE);
+        }
+        p.held_jump = inp.jump;
+        p.vy = (p.vy + GRAVITY).clamp(-JUMP_SPEED, MAX_FALL);
+        let (mut x, mut y) = (p.x, p.y);
+        let (hx, hd, hu) = self.move_box(&mut x, &mut y, p.vx, p.vy, PLAYER_W, PLAYER_H);
+        p.x = x;
+        p.y = y;
+        if hx {
+            p.vx = Fx::ZERO;
+        }
+        p.ground = hd;
+        if hd || hu {
+            p.vy = Fx::ZERO;
+        }
+        // head bounce: land on another player's head
+        if p.vy > Fx::ZERO {
+            for j in 0..MAX_PLAYERS {
+                if j == i || !self.players[j].joined {
+                    continue;
+                }
+                let o = &self.players[j];
+                let feet = p.y.floor() + PLAYER_H;
+                let head = o.y.floor();
+                let overlap_x = p.x.floor() < o.x.floor() + PLAYER_W && p.x.floor() + PLAYER_W > o.x.floor();
+                if overlap_x && feet >= head && feet <= head + 6 {
+                    p.vy = if inp.jump { -JUMP_SPEED - BOUNCE } else { -BOUNCE };
+                    break;
+                }
+            }
+        }
+        // pits: back to the spawn
+        if p.y.floor() > self.rows * TILE + 64 {
+            p.x = Fx::px(p.spawn.0);
+            p.y = Fx::px(p.spawn.1);
+            p.vx = Fx::ZERO;
+            p.vy = Fx::ZERO;
+        }
+        self.players[i] = p;
+    }
+
+    fn step_walkers(&mut self) {
+        for k in 0..self.walkers.len() {
+            let roll = self.next_rng();
+            let mut w = self.walkers[k].clone();
+            if w.pause > 0 {
+                w.pause -= 1;
+            } else {
+                if roll % 240 == 0 {
+                    w.pause = 30;
+                }
+                w.vy = (w.vy + GRAVITY).clamp(-MAX_FALL, MAX_FALL);
+                let (mut x, mut y) = (w.x, w.y);
+                let (hx, hd, _) = self.move_box(&mut x, &mut y, w.vx, w.vy, WALKER_W, WALKER_H);
+                w.x = x;
+                w.y = y;
+                if hd {
+                    w.vy = Fx::ZERO;
+                    // turn at an edge
+                    let ahead = w.x.floor() + if w.vx > Fx::ZERO { WALKER_W + 1 } else { -1 };
+                    let below = (w.y.floor() + WALKER_H + 1).div_euclid(TILE);
+                    if !self.solid_at(ahead.div_euclid(TILE), below) {
+                        w.vx = -w.vx;
+                    }
+                }
+                if hx {
+                    w.vx = -w.vx;
+                }
+            }
+            // a Mossback is a friend: players bounce on it, nobody is hurt
+            for i in 0..MAX_PLAYERS {
+                let p = &self.players[i];
+                if !p.joined || p.vy <= Fx::ZERO {
+                    continue;
+                }
+                let feet = p.y.floor() + PLAYER_H;
+                let overlap_x = p.x.floor() < w.x.floor() + WALKER_W && p.x.floor() + PLAYER_W > w.x.floor();
+                if overlap_x && feet >= w.y.floor() && feet <= w.y.floor() + 8 {
+                    self.players[i].vy = -BOUNCE;
+                }
+            }
+            self.walkers[k] = w;
+        }
+    }
+
+    fn take_coins(&mut self) {
+        let mut taken: Vec<usize> = Vec::new();
+        for (k, &(c, r)) in self.coins.iter().enumerate() {
+            for i in 0..MAX_PLAYERS {
+                let p = &self.players[i];
+                if !p.joined {
+                    continue;
+                }
+                let (px, py) = (p.x.floor(), p.y.floor());
+                if px < (c + 1) * TILE && px + PLAYER_W > c * TILE && py < (r + 1) * TILE && py + PLAYER_H > r * TILE {
+                    self.players[i].coins += 1;
+                    taken.push(k);
+                    break;
+                }
+            }
+        }
+        for k in taken.into_iter().rev() {
+            self.coins.remove(k);
+        }
+    }
+
+    /// A 64-bit FNV-1a hash of everything that matters, in a fixed order.
+    pub fn checksum(&self) -> u64 {
+        let mut h: u64 = 0xcbf29ce484222325;
+        let mut eat = |v: i64| {
+            for b in v.to_le_bytes() {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+        };
+        eat(self.frame as i64);
+        eat(self.rng as i64);
+        for p in &self.players {
+            eat(p.joined as i64);
+            eat(p.x.0 as i64);
+            eat(p.y.0 as i64);
+            eat(p.vx.0 as i64);
+            eat(p.vy.0 as i64);
+            eat(p.ground as i64);
+            eat(p.coyote as i64);
+            eat(p.buffer as i64);
+            eat(p.held_jump as i64);
+            eat(p.face as i64);
+            eat(p.coins as i64);
+        }
+        for w in &self.walkers {
+            eat(w.x.0 as i64);
+            eat(w.y.0 as i64);
+            eat(w.vx.0 as i64);
+            eat(w.vy.0 as i64);
+            eat(w.pause as i64);
+        }
+        eat(self.coins.len() as i64);
+        for &(c, r) in &self.coins {
+            eat((c * 4096 + r) as i64);
+        }
+        h
+    }
+}
