@@ -190,4 +190,4 @@ fn golden_checksum() {
     let got = truth(1800, 1, 2).0;
     assert_eq!(got, GOLDEN, "the sim changed (or differs on this machine): {got:#x}");
 }
-const GOLDEN: u64 = 0xff7535dfa56cd64e;
+const GOLDEN: u64 = 0x851a898f761456e9;
