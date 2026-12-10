@@ -18,7 +18,15 @@ struct Game {
     view: Sim,
     local: bool,
     online: Option<Mutex<Session<IrohLink>>>,
+    fresh: Sim,
 }
+
+/// A tile that can change (bricks and gift blocks), by its index in the course.
+#[derive(Component)]
+struct Tile(usize, Handle<StandardMaterial>);
+
+#[derive(Resource)]
+struct UsedLook(Handle<StandardMaterial>);
 
 #[derive(Component)]
 struct Avatar(usize);
@@ -49,11 +57,11 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .insert_resource(Time::<Fixed>::from_hz(60.0))
-        .insert_resource(Game { view: sim, local: online.is_none(), online: online.map(Mutex::new) })
+        .insert_resource(Game { fresh: sim.clone(), view: sim, local: online.is_none(), online: online.map(Mutex::new) })
         .add_systems(Startup, setup)
         .add_systems(FixedUpdate, step)
         .init_resource::<PartMaterials>()
-        .add_systems(Update, (draw, hud, critters, people.after(draw)))
+        .add_systems(Update, (draw, hud, critters, tiles, restart, people.after(draw)))
         .run();
 }
 
@@ -73,9 +81,13 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: Res
                 b'#' => &ground, b'B' => &brick, b'?' => &gift, b'X' => &used, b'T' => &thorn, b'L' | b'G' => &lamp,
                 _ => continue,
             };
-            commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
+            let mut e = commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
+            if matches!(game.view.tiles[(r * game.view.cols + c) as usize], b'B' | b'?') {
+                e.insert(Tile((r * game.view.cols + c) as usize, m.clone()));
+            }
         }
     }
+    commands.insert_resource(UsedLook(used.clone()));
     let blob = meshes.add(Cuboid::new(14.0 / 16.0, 12.0 / 16.0, 0.8));
     let friend = mats.add(Color::srgb(0.3, 0.55, 0.3));
     let gloom = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.05, 0.12), emissive: Color::srgb(0.25, 0.2, 0.05).into(), ..default() });
@@ -117,7 +129,9 @@ fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)
         mid += x / 2.0;
     }
     if let Ok(mut c) = cam.single_mut() {
-        c.translation.x += (mid - c.translation.x) * 0.1;
+        let half = 11.0;
+        let want = mid.clamp(half, (game.view.cols as f32 - half).max(half));
+        c.translation.x += (want - c.translation.x) * 0.1;
         c.translation.y = -game.view.rows as f32 + 6.0;
     }
 }
@@ -130,9 +144,9 @@ fn hud(game: Res<Game>, mut q: Query<&mut Text, With<Hud>>) {
         line += &format!("P{} coins {}{}   ", i + 1, p.coins, if p.state == BUBBLE { " (bubble!)" } else { "" });
     }
     if s.cleared {
-        line += "Course clear!";
+        line += "Course clear! (R to play again)";
     } else if s.failed {
-        line += "Out of lives";
+        line += "Out of lives (R to try again)";
     }
     **t = line;
 }
@@ -142,5 +156,26 @@ fn critters(game: Res<Game>, mut q: Query<(&Critter, &mut Transform, &mut Visibi
         let Some(w) = game.view.walkers.get(c.0) else { continue };
         *v = if w.alive { Visibility::Visible } else { Visibility::Hidden };
         t.translation = Vec3::new(w.x.floor() as f32 / TILE as f32 + 0.44, -(w.y.floor() as f32 + 6.0) / TILE as f32, 0.0);
+    }
+}
+
+fn tiles(game: Res<Game>, used: Res<UsedLook>, mut q: Query<(&Tile, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>) {
+    for (t, mut v, mut m) in &mut q {
+        match game.view.tiles[t.0] {
+            b'.' => *v = Visibility::Hidden,
+            b'X' => m.0 = used.0.clone(),
+            _ => {
+                *v = Visibility::Visible;
+                m.0 = t.1.clone();
+            }
+        }
+    }
+}
+
+/// R starts the course again (alone at the keyboard; online, the host would
+/// have to agree, which comes later).
+fn restart(keys: Res<ButtonInput<KeyCode>>, mut game: ResMut<Game>) {
+    if game.online.is_none() && keys.just_pressed(KeyCode::KeyR) {
+        game.view = game.fresh.clone();
     }
 }
