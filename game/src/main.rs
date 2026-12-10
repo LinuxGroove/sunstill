@@ -23,10 +23,10 @@ struct Game {
 
 /// A tile that can change (bricks and gift blocks), by its index in the course.
 #[derive(Component)]
-struct Tile(usize, Handle<StandardMaterial>);
+struct Tile(usize, Handle<Mesh>);
 
 #[derive(Resource)]
-struct UsedLook(Handle<StandardMaterial>);
+struct UsedLook(Handle<Mesh>);
 
 #[derive(Component)]
 struct Avatar(usize);
@@ -65,29 +65,52 @@ fn main() {
         .run();
 }
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, game: Res<Game>) {
+fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>, game: Res<Game>) {
     commands.spawn((Camera3d::default(), Projection::from(OrthographicProjection { scale: 0.028, ..OrthographicProjection::default_3d() }), Transform::from_xyz(0.0, 0.0, 100.0)));
     commands.spawn((DirectionalLight { illuminance: 8000.0, ..default() }, Transform::from_xyz(-20.0, 40.0, 60.0).looking_at(Vec3::ZERO, Vec3::Y)));
-    let tile = meshes.add(Cuboid::new(1.0, 1.0, 1.0));
-    let ground = mats.add(Color::srgb(0.35, 0.55, 0.3));
-    let brick = mats.add(Color::srgb(0.7, 0.4, 0.25));
-    let gift = mats.add(Color::srgb(0.9, 0.75, 0.2));
-    let used = mats.add(Color::srgb(0.45, 0.4, 0.35));
-    let thorn = mats.add(Color::srgb(0.6, 0.1, 0.3));
-    let lamp = mats.add(Color::srgb(1.0, 0.8, 0.4));
-    for r in 0..game.view.rows {
+    // Potluck's own block pictures, drawn side-on
+    let atlas = potluck::textures::build(&mut images);
+    let art = mats.add(StandardMaterial { base_color_texture: Some(atlas.color.clone()), unlit: true, perceptual_roughness: 1.0, ..default() });
+    let mut quad = |name: &str| -> Handle<Mesh> {
+        let [u0, v0, u1, v1] = potluck::textures::BlockAtlas::uv(atlas.tile(name));
+        let mut m: Mesh = Rectangle::new(1.0, 1.0).into();
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = m.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+            for p in uv.iter_mut() {
+                *p = [u0 + p[0] * (u1 - u0), v0 + p[1] * (v1 - v0)];
+            }
+        }
+        meshes.add(m)
+    };
+    let (m_top, m_dirt, m_brick, m_gift, m_used, m_lamp, m_thorn) = (quad("grass_side"), quad("dirt"), quad("mossy_brick"), quad("hay_side"), quad("cobble"), quad("lantern"), quad("bush"));
+        for r in 0..game.view.rows {
         for c in 0..game.view.cols {
-            let m = match game.view.tiles[(r * game.view.cols + c) as usize] {
-                b'#' => &ground, b'B' => &brick, b'?' => &gift, b'X' => &used, b'T' => &thorn, b'L' | b'G' => &lamp,
+            let at = |c: i32, r: i32| if c < 0 || r < 0 || c >= game.view.cols || r >= game.view.rows { b'.' } else { game.view.tiles[(r * game.view.cols + c) as usize] };
+            let me = at(c, r);
+            let mesh = match me {
+                b'#' => if at(c, r - 1) == b'#' { &m_dirt } else { &m_top },
+                b'B' => &m_brick, b'?' => &m_gift, b'X' => &m_used, b'T' => &m_thorn, b'L' | b'G' => &m_lamp,
                 _ => continue,
             };
-            let mut e = commands.spawn((Mesh3d(tile.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
-            if matches!(game.view.tiles[(r * game.view.cols + c) as usize], b'B' | b'?') {
-                e.insert(Tile((r * game.view.cols + c) as usize, m.clone()));
+            let mut e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(art.clone()), Transform::from_xyz(c as f32 + 0.5, -(r as f32) - 0.5, 0.0)));
+            if matches!(me, b'B' | b'?') {
+                e.insert(Tile((r * game.view.cols + c) as usize, mesh.clone()));
             }
         }
     }
-    commands.insert_resource(UsedLook(used.clone()));
+    // earth below the course, so the hills end at the ground
+    let deep = mats.add(StandardMaterial { base_color: Color::srgb(0.28, 0.2, 0.14), unlit: true, ..default() });
+    commands.spawn((Mesh3d(meshes.add(Cuboid::new(1.0, 1.0, 1.0))), MeshMaterial3d(deep), Transform::from_xyz(game.view.cols as f32 / 2.0, -16.0 - 20.0, -1.0).with_scale(Vec3::new(game.view.cols as f32 + 80.0, 40.0, 1.0))));
+    // a sky, and hills far behind
+    commands.insert_resource(ClearColor(Color::srgb(0.55, 0.78, 0.95)));
+    let hill = meshes.add(Sphere::new(0.5).mesh().uv(32, 16));
+    for (k, (shade, depth, h)) in [(0.45, -8.0, 7.0), (0.35, -5.0, 4.5)].into_iter().enumerate() {
+        let m = mats.add(StandardMaterial { base_color: Color::srgb(0.35 + 0.1 * k as f32, shade + 0.25, 0.4), unlit: true, ..default() });
+        for i in 0..game.view.cols / 14 + 2 {
+            let w = 10.0 + ((i * 7 + k as i32 * 3) % 5) as f32 * 2.0;
+            commands.spawn((Mesh3d(hill.clone()), MeshMaterial3d(m.clone()), Transform::from_xyz(i as f32 * 14.0 + k as f32 * 6.0, -13.0 - ((i % 3) as f32) * 0.5, depth).with_scale(Vec3::new(w * 1.6, h * 2.0, 1.0))));
+        }
+    }
+    commands.insert_resource(UsedLook(m_used.clone()));
     let blob = meshes.add(Cuboid::new(14.0 / 16.0, 12.0 / 16.0, 0.8));
     let friend = mats.add(Color::srgb(0.3, 0.55, 0.3));
     let gloom = mats.add(StandardMaterial { base_color: Color::srgb(0.08, 0.05, 0.12), emissive: Color::srgb(0.25, 0.2, 0.05).into(), ..default() });
@@ -129,7 +152,7 @@ fn draw(game: Res<Game>, mut q: Query<(&Avatar, &mut Transform, &mut Visibility)
         mid += x / 2.0;
     }
     if let Ok(mut c) = cam.single_mut() {
-        let half = 11.0;
+        let half = 18.0;
         let want = mid.clamp(half, (game.view.cols as f32 - half).max(half));
         c.translation.x += (want - c.translation.x) * 0.1;
         c.translation.y = -game.view.rows as f32 + 6.0;
@@ -159,11 +182,14 @@ fn critters(game: Res<Game>, mut q: Query<(&Critter, &mut Transform, &mut Visibi
     }
 }
 
-fn tiles(game: Res<Game>, used: Res<UsedLook>, mut q: Query<(&Tile, &mut Visibility, &mut MeshMaterial3d<StandardMaterial>)>) {
+fn tiles(game: Res<Game>, used: Res<UsedLook>, mut q: Query<(&Tile, &mut Visibility, &mut Mesh3d)>) {
     for (t, mut v, mut m) in &mut q {
         match game.view.tiles[t.0] {
             b'.' => *v = Visibility::Hidden,
-            b'X' => m.0 = used.0.clone(),
+            b'X' => {
+                *v = Visibility::Visible;
+                m.0 = used.0.clone();
+            }
             _ => {
                 *v = Visibility::Visible;
                 m.0 = t.1.clone();
