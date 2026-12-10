@@ -12,6 +12,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --exclude sunstill --release
-      - run: cargo test --workspace --exclude sunstill
+      # the game depends on a sibling Potluck checkout CI doesn't have: leave it out
+      - run: sed -i 's/, "game"//' Cargo.toml
+        shell: bash
+      - run: cargo test --workspace --release
+      - run: cargo test --workspace
       - run: cargo test -p sunstill-link --features iroh --release
