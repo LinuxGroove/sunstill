@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       # the game depends on a sibling Potluck checkout CI doesn't have: leave it out
-      - run: sed -i 's/, "game"//' Cargo.toml
+      - run: sed -i.bak 's/, "game"//' Cargo.toml
         shell: bash
       - run: cargo test --workspace --release
       - run: cargo test --workspace
